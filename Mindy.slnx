@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Mindy.Cli/Mindy.Cli.csproj" />
+    <Project Path="src/Mindy.Core/Mindy.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Mindy.Tests/Mindy.Tests.csproj" />
+  </Folder>
+</Solution>

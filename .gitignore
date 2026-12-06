@@ -55,3 +55,8 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+.idea/
+hiddendocs/
+CLAUDE.md
+docs/superpowers/
