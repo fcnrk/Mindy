@@ -209,6 +209,7 @@ public sealed class SessionCommandTests : IAsyncDisposable
         var r = await Done(session.SendAsync(new SatelliteCommand.Ping(), ct));
         Assert.Equal(Outcome.NotSent, r.Outcome);
         Assert.Equal(NotSentReason.NotConnected, r.NotSentReason);
+        Assert.Single(logs.GetSnapshot(), l => l.Id.Id == 38); // SendRejected
         await ConnectedAsync();
         _ = session.SendAsync(new SatelliteCommand.Ping(), ct);
         Assert.Equal(100u, (await CommandAsync()).Sequence);
@@ -296,6 +297,16 @@ public sealed class SessionCommandTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ResponseSequenceDuplicateOrBackwards_NotCountedAsMissed()
+    {
+        await ConnectedAsync();
+        foreach (var seq in new uint[] { 5, 5, 3 })
+            await station.SendResponseAsync(TestPackets.Pong(7), responseSequence: seq);
+        await LogWait.ForEventAsync(logs, 21, 3);
+        Assert.Equal(0, session.GetStats().MissedResponseFrames);
+    }
+
+    [Fact]
     public async Task UnknownCorrelationReply_CountedUnmatched()
     {
         await ConnectedAsync();
@@ -321,6 +332,60 @@ public sealed class SessionCommandTests : IAsyncDisposable
         await LogWait.ForEventAsync(logs, 11);
         Assert.Equal(0, session.GetStats().UnmatchedAcks);
         Assert.DoesNotContain(logs.GetSnapshot(), l => l.Id.Id == 20);
+    }
+
+    [Fact]
+    public async Task BadCrcResponseFrame_Discarded_SessionStaysReady()
+    {
+        await ConnectedAsync();
+        var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
+        var cmd = await CommandAsync();
+        var bad = StationFrameCodec.Encode(1, 2_000, TestPackets.Pong(cmd.CorrelationId));
+        bad[^1] ^= 0xFF;
+        await station.SendRawAsync(ChannelRole.Response, bad);
+        await LogWait.ForEventAsync(logs, 33);
+        Assert.False(send.IsCompleted); // the bad frame's payload is never used
+        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId), responseSequence: 2);
+        Assert.Equal(Outcome.Success, (await Done(send)).Outcome);
+        Assert.Equal(1, session.GetStats().CorruptFrames);
+        Assert.Equal(SessionState.Ready, session.State);
+        Assert.DoesNotContain(logs.GetSnapshot(), l => l.Id.Id == 4);
+    }
+
+    [Fact]
+    public async Task BadCrcAckFrame_Discarded()
+    {
+        await ConnectedAsync();
+        var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
+        var cmd = await CommandAsync();
+        var bad = StationFrameCodec.Encode(cmd.Sequence, 1_000, []);
+        bad[^1] ^= 0xFF;
+        await station.SendRawAsync(ChannelRole.Ack, bad);
+        await LogWait.ForEventAsync(logs, 33);
+        Assert.DoesNotContain(logs.GetSnapshot(), l => l.Id.Id == 11); // the bad-CRC frame never counts as the ACK
+        await station.SendAckAsync(cmd.Sequence);
+        await LogWait.ForEventAsync(logs, 11);
+        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId), responseSequence: 1);
+        var r = await Done(send);
+        Assert.Equal(Outcome.Success, r.Outcome);
+        Assert.True(r.AckSeen);
+        Assert.Equal(1, session.GetStats().CorruptFrames);
+        Assert.Equal(SessionState.Ready, session.State);
+    }
+
+    [Fact]
+    public async Task UnsolicitedPacket_Counted_NotInvalid()
+    {
+        await ConnectedAsync();
+        var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
+        var cmd = await CommandAsync();
+        await station.SendResponseAsync(TestPackets.Packet(0x90, [0xAE, 0x01, 0x00, 0x00]), responseSequence: 1);
+        await LogWait.ForEventAsync(logs, 34);
+        Assert.False(send.IsCompleted);
+        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId), responseSequence: 2);
+        Assert.Equal(Outcome.Success, (await Done(send)).Outcome);
+        var s = session.GetStats();
+        Assert.Equal((1, 0, 0L), (s.UnsolicitedPackets, s.InvalidPackets, s.MissedResponseFrames));
     }
 
     [Fact]

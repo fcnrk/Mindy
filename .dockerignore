@@ -1,0 +1,5 @@
+**/bin/
+**/obj/
+hiddendocs/
+docs/superpowers/
+.git/

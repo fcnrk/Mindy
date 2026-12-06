@@ -118,11 +118,23 @@ public sealed class SessionLifecycleTests : IAsyncDisposable
     {
         await ConnectedAsync();
         var frame = StationFrameCodec.Encode(1, 2_000, TestPackets.Pong(500));
-        frame[^1] ^= 0xFF;
+        frame[0] ^= 0xFF; // bad magic: the next frame boundary cannot be trusted
         await station.SendRawAsync(ChannelRole.Response, frame);
         var lost = await Lost();
         Assert.Equal(ChannelRole.Response, lost.Role);
-        Assert.Contains(nameof(FrameError.BadCrc), lost.Cause);
+        Assert.Contains(nameof(FrameError.BadMagic), lost.Cause);
+    }
+
+    [Fact]
+    public async Task BadMagicOnAckChannel_SessionLost()
+    {
+        await ConnectedAsync();
+        var frame = StationFrameCodec.Encode(1, 0, []);
+        frame[0] ^= 0xFF;
+        await station.SendRawAsync(ChannelRole.Ack, frame);
+        var lost = await Lost();
+        Assert.Equal(ChannelRole.Ack, lost.Role);
+        Assert.Contains(nameof(FrameError.BadMagic), lost.Cause);
     }
 
     [Fact]

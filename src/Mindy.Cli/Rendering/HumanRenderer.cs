@@ -5,7 +5,7 @@ using Mindy.Core.Transport;
 
 namespace Mindy.Cli.Rendering;
 
-/// <summary>Human-readable result lines (design §6.2). <c>color</c> only wraps the leading symbol in ANSI colour.</summary>
+/// <summary>Human-readable result lines (README "Output"). <c>color</c> only wraps the leading symbol in ANSI colour.</summary>
 public sealed class HumanRenderer(bool color, StationOptions options)
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -34,7 +34,7 @@ public sealed class HumanRenderer(bool color, StationOptions options)
             $"  {(r.Command is SatelliteCommand.Ping ? "PING" : "GET_METRIC")} is read-only; sending it again is safe."),
     };
 
-    /// <summary>The <c>status</c> lines (design §6.3).</summary>
+    /// <summary>The <c>status</c> lines (README "Operational information").</summary>
     public string RenderStatus(SessionStatsSnapshot s, SessionState state)
     {
         if (state != SessionState.Ready) return "not connected — type 'connect'";
@@ -45,20 +45,15 @@ public sealed class HumanRenderer(bool color, StationOptions options)
             $"(ok {s.Ok}, satellite error {s.SatelliteErrors}, unknown {s.Unknown})",
             $"reply min/avg/max {reply} s · ack timeouts {s.AckTimeouts} · unmatched replies {s.UnmatchedReplies} · " +
             $"missed response frames {s.MissedResponseFrames}",
-            $"unmatched acks {s.UnmatchedAcks} · unattributed errors {s.UnattributedErrors} · invalid packets {s.InvalidPackets}");
+            $"unmatched acks {s.UnmatchedAcks} · unattributed errors {s.UnattributedErrors} · invalid packets {s.InvalidPackets} · " +
+            $"unsolicited packets {s.UnsolicitedPackets} · corrupt frames {s.CorruptFrames}");
     }
 
     private static string Seconds(TimeSpan? t) => t?.TotalSeconds.ToString("0.00", Inv) ?? "-";
 
     public string RenderConnectFailure(StationConnectException e)
     {
-        var port = e.Role switch
-        {
-            ChannelRole.Command => options.CommandPort,
-            ChannelRole.Ack => options.AckPort,
-            _ => options.ResponsePort,
-        };
-        return Fail($"Connection failed: {e.Role.ToString().ToLowerInvariant()} channel {options.Host}:{port} — {e.Reason}");
+        return Fail($"Connection failed: {e.Role.ToString().ToLowerInvariant()} channel {options.Host}:{options.Port(e.Role)} — {e.Reason}");
     }
 
     private string Ok(string text) => Symbol("✔", "32") + " " + text;

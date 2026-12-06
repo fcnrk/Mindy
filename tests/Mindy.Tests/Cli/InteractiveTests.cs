@@ -79,6 +79,22 @@ public class InteractiveTests
     }
 
     [Fact]
+    public async Task Interactive_ShellInput_LogsVerbOnly()
+    {
+        await using var station = await LoopbackStation.StartAsync();
+        await using var session = NewSession(station);
+        var shellLogs = new FakeLogCollector();
+        var code = await new InteractiveShell(session, new HumanRenderer(false, new()), new StringReader("Metric s3cret-arg\nhunter2 x\nquit\n"),
+            stdout, stderr, signal, new FakeLogger(shellLogs)).RunAsync().WaitAsync(TimeSpan.FromSeconds(30), ct);
+
+        Assert.Equal(0, code);
+        var inputs = shellLogs.GetSnapshot().Where(r => r.Id.Id == 101).ToList();
+        Assert.Equal(["metric", "unknown", "quit"], inputs.Select(r => r.GetStructuredStateValue("Verb")));
+        Assert.DoesNotContain(shellLogs.GetSnapshot(), r => r.Message.Contains("s3cret", StringComparison.Ordinal)
+                                                           || r.Message.Contains("hunter2", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Interactive_StdinEof_StopsCleanly()
     {
         await using var station = await LoopbackStation.StartAsync();
@@ -200,11 +216,11 @@ public class InteractiveTests
     {
         var r = new HumanRenderer(false, new());
         var s = new SessionStatsSnapshot("3f2a91c0", new TimeSpan(0, 4, 12), 7, 6, 0, 1, 0, 0, 2, 0, 0, 1,
-            TimeSpan.FromMilliseconds(980), TimeSpan.FromMilliseconds(1120), TimeSpan.FromMilliseconds(1310));
+            TimeSpan.FromMilliseconds(980), TimeSpan.FromMilliseconds(1120), TimeSpan.FromMilliseconds(1310), CorruptFrames: 3, UnsolicitedPackets: 4);
         Assert.Equal(
             "session 3f2a91c0 · up 00:04:12 · commands 7 (ok 6, satellite error 0, unknown 1)\n" +
             "reply min/avg/max 0.98/1.12/1.31 s · ack timeouts 0 · unmatched replies 2 · missed response frames 1\n" +
-            "unmatched acks 0 · unattributed errors 0 · invalid packets 0",
+            "unmatched acks 0 · unattributed errors 0 · invalid packets 0 · unsolicited packets 4 · corrupt frames 3",
             r.RenderStatus(s, SessionState.Ready).ReplaceLineEndings("\n"));
         Assert.StartsWith("reply min/avg/max -/-/- s ·",
             r.RenderStatus(s with { ReplyMin = null, ReplyAvg = null, ReplyMax = null }, SessionState.Ready).ReplaceLineEndings("\n").Split('\n')[1]);

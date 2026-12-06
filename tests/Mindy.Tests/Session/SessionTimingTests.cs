@@ -8,9 +8,10 @@ using Xunit;
 
 namespace Mindy.Tests.Session;
 
-/// <summary>Deadlines (ACK 1 s, response 3 s, write 1 s by default), write faults and caller cancellation.</summary>
+/// <summary>Deadlines (ACK 1 s, response <see cref="Reply"/>, write 1 s by default), write faults and caller cancellation.</summary>
 public sealed class SessionTimingTests : IAsyncDisposable
 {
+    private static readonly TimeSpan Reply = new StationOptions().ResponseTimeout; // the default lives in one place
     private readonly CancellationToken ct = TestContext.Current.CancellationToken;
     private readonly InMemoryStation station = new();
     private readonly FakeTimeProvider time = new();
@@ -60,7 +61,7 @@ public sealed class SessionTimingTests : IAsyncDisposable
         var cmd = await CommandAsync();
         await station.SendAckAsync(cmd.Sequence);
         await LogWait.ForEventAsync(logs, 11);
-        time.Advance(TimeSpan.FromSeconds(3));
+        time.Advance(Reply);
         var r = await Done(send);
         Assert.Equal((Outcome.OutcomeUnknown, UnknownCause.Timeout), (r.Outcome, r.UnknownCause));
         Assert.True(r.AckSeen);
@@ -78,7 +79,7 @@ public sealed class SessionTimingTests : IAsyncDisposable
         await ConnectedAsync();
         var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
         await CommandAsync();
-        time.Advance(TimeSpan.FromSeconds(3));
+        time.Advance(Reply);
         var r = await Done(send);
         Assert.Equal((Outcome.OutcomeUnknown, UnknownCause.Timeout), (r.Outcome, r.UnknownCause));
         Assert.False(r.AckSeen);
@@ -92,13 +93,13 @@ public sealed class SessionTimingTests : IAsyncDisposable
         await ConnectedAsync();
         var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
         await CommandAsync();
-        time.Advance(TimeSpan.FromMilliseconds(2_999));
+        time.Advance(Reply - TimeSpan.FromMilliseconds(1));
         Assert.DoesNotContain(logs.GetSnapshot(), l => l.Id.Id == 14); // logged synchronously by the deadline
         Assert.False(send.IsCompleted);
         time.Advance(TimeSpan.FromMilliseconds(1));
         var r = await Done(send);
         Assert.Equal(UnknownCause.Timeout, r.UnknownCause);
-        Assert.Equal(TimeSpan.FromSeconds(3), r.ReplyTime);
+        Assert.Equal(Reply, r.ReplyTime);
     }
 
     [Fact]
@@ -107,7 +108,7 @@ public sealed class SessionTimingTests : IAsyncDisposable
         await ConnectedAsync();
         var sendA = session.SendAsync(new SatelliteCommand.Ping(), ct);
         var a = await CommandAsync();
-        time.Advance(TimeSpan.FromSeconds(3));
+        time.Advance(Reply);
         Assert.Equal(UnknownCause.Timeout, (await Done(sendA)).UnknownCause);
         await station.SendResponseAsync(TestPackets.Pong(a.CorrelationId), 1);
         await LogWait.ForEventAsync(logs, 25);
@@ -130,7 +131,7 @@ public sealed class SessionTimingTests : IAsyncDisposable
         await CommandAsync();
         var frame = StationFrameCodec.Encode(1, 2_000, TestPackets.Pong(12345));
         await station.SendRawAsync(ChannelRole.Response, frame[..(frame.Length / 2)]);
-        time.Advance(TimeSpan.FromSeconds(3));
+        time.Advance(Reply);
         var r = await Done(send);
         Assert.Equal((Outcome.OutcomeUnknown, UnknownCause.Timeout), (r.Outcome, r.UnknownCause));
     }

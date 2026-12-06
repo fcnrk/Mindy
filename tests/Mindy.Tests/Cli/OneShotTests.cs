@@ -16,7 +16,7 @@ public class OneShotTests
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        var code = await CliApp.RunAsync(args, TextReader.Null, stdout, stderr, signal, color: false)
+        var code = await CliApp.RunAsync([.. args, "--no-log-file"], TextReader.Null, stdout, stderr, signal, color: false)
             .WaitAsync(TimeSpan.FromSeconds(30), ct);
         return (code, stdout.ToString(), stderr.ToString());
     }
@@ -108,7 +108,18 @@ public class OneShotTests
         await using var station = await LoopbackStation.StartAsync();
         var (code, stdout, stderr) = await RunAsync(["ping", "--json", .. LoopbackStation.PortArgs(station.CommandPort, 0, station.ResponsePort)]);
         Assert.Equal(ExitCodes.Usage, code);
-        Assert.Contains("AckPort", stderr);
+        Assert.Contains("--ack-port must be between 1 and 65535 (got 0)", stderr);
+        Assert.Equal("", stdout);
+        Assert.Equal(0, station.ConnectionsAccepted);
+    }
+
+    [Fact]
+    public async Task OneShot_InvalidTimeout_Exit2_MessageUsesFlagAndMilliseconds()
+    {
+        await using var station = await LoopbackStation.StartAsync();
+        var (code, stdout, stderr) = await RunAsync(["ping", "--ack-timeout-ms", "0", .. station.Args]);
+        Assert.Equal(ExitCodes.Usage, code);
+        Assert.Contains("--ack-timeout-ms must be greater than 0 and at most 10 minutes (got 0 ms)", stderr);
         Assert.Equal("", stdout);
         Assert.Equal(0, station.ConnectionsAccepted);
     }

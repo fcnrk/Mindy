@@ -54,7 +54,7 @@ public class SatellitePacketCodecTests
             { "trailing byte", [.. TestPackets.Pong(Corr), 0x00], PacketError.LengthMismatch },
             { "bad checksum", badSum, PacketError.BadChecksum },
             { "command type", TestPackets.Packet(0x01, Corr4), PacketError.UnexpectedType },
-            { "unknown type", TestPackets.Packet(0x42, Corr4), PacketError.UnexpectedType },
+            { "unknown type", TestPackets.Packet(0x42, Corr4), PacketError.UndefinedType },
             { "pong 5 bytes", TestPackets.Packet(0x81, [1, 2, 3, 4, 5]), PacketError.BadPayloadLength },
             { "metric wrong width", TestPackets.Metric(Corr, 0x02, [1, 2, 3, 4]), PacketError.BadPayloadLength },
             { "error 4 bytes", TestPackets.Packet(0xFF, Corr4), PacketError.BadPayloadLength },
@@ -69,5 +69,19 @@ public class SatellitePacketCodecTests
         var actual = SatellitePacketCodec.TryDecodeReply(packet, out var reply);
         Assert.True(actual == expected, $"{name}: expected {expected}, got {actual}");
         Assert.Null(reply);
+    }
+
+    [Fact]
+    public void Decode_UndefinedType_IsUndefinedType()
+    {
+        Assert.Equal(PacketError.UndefinedType, SatellitePacketCodec.TryDecodeReply(TestPackets.Packet(0x90, [0xAE, 0x01, 0x00, 0x00]), out var r));
+        Assert.Null(r);
+    }
+
+    [Fact]
+    public void Decode_CommandTypeEcho_IsUnexpectedType()
+    {
+        Assert.Equal(PacketError.UnexpectedType, SatellitePacketCodec.TryDecodeReply(TestPackets.Packet(0x01, Corr4), out var r));
+        Assert.Null(r);
     }
 }

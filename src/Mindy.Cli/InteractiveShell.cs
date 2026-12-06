@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Mindy.Cli.Logging;
 using Mindy.Cli.Rendering;
 using Mindy.Core.Protocol;
 using Mindy.Core.Session;
@@ -5,12 +8,14 @@ using Mindy.Core.Session;
 namespace Mindy.Cli;
 
 /// <summary>
-/// The <c>mindy&gt;</c> loop (design §6.1): one command at a time over one <see cref="StationSession"/>. Ctrl+C goes to the
+/// The <c>mindy&gt;</c> loop (README "Interactive session"): one command at a time over one <see cref="StationSession"/>. Ctrl+C goes to the
 /// command in flight (via <see cref="CtrlCSignal"/>), otherwise it ends the shell. Always stops the session on exit.
 /// </summary>
 public sealed class InteractiveShell(StationSession session, HumanRenderer renderer, TextReader stdin, TextWriter stdout,
-                                     TextWriter stderr, CtrlCSignal signal)
+                                     TextWriter stderr, CtrlCSignal signal, ILogger? logger = null)
 {
+    private readonly ILogger _logger = logger ?? NullLogger.Instance;
+
     private const string Help = """
         commands:
           ping                 send PING, wait for PONG
@@ -20,6 +25,8 @@ public sealed class InteractiveShell(StationSession session, HumanRenderer rende
           help                 this list
           quit | exit          leave (Ctrl+C when idle also leaves)
         """;
+
+    private static readonly HashSet<string> KnownVerbs = ["ping", "metric", "status", "connect", "help", "quit", "exit"];
 
     private readonly Lock _gate = new();
     private bool _inFlight;
@@ -48,7 +55,9 @@ public sealed class InteractiveShell(StationSession session, HumanRenderer rende
                 if (line is null) break; // EOF
                 var words = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (words.Length == 0) continue;
-                switch (words[0].ToLowerInvariant())
+                var verb = words[0].ToLowerInvariant();
+                CliLog.ShellInput(_logger, KnownVerbs.Contains(verb) ? verb : "unknown"); // never typed text
+                switch (verb)
                 {
                     case "quit" or "exit": return 0;
                     case "ping": await SendAsync(new SatelliteCommand.Ping()); break;

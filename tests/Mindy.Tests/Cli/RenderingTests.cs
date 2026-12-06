@@ -92,7 +92,8 @@ public class RenderingTests
     [Fact]
     public void Unknown_Timeout_WarnsReadOnly()
     {
-        var text = new HumanRenderer(false, new()).Render(TimeoutPing).ReplaceLineEndings("\n");
+        // Explicit timeout: the copy names the configured value, not whatever the default is today.
+        var text = new HumanRenderer(false, new() { ResponseTimeout = TimeSpan.FromSeconds(3) }).Render(TimeoutPing).ReplaceLineEndings("\n");
         Assert.Contains("? Outcome unknown: no reply within 3 s (ACK received)", text);
         Assert.Contains("PING is read-only; sending it again is safe.", text);
     }
@@ -171,6 +172,25 @@ public class RenderingTests
         var json = JsonRenderer.Render(SuccessBattery with { Metric = new MetricReading(temp, 21.3f) }); // 21.299999237060547 as double
         Assert.Contains("\"value\":21.3,", json);
         Assert.Contains("\"value\":3712,", JsonRenderer.Render(SuccessBattery));
+    }
+
+    [Fact]
+    public void Json_And_Human_RoundMidpointTheSame()
+    {
+        var temp = Metrics.All.Single(m => m.Id == MetricId.ObcTemperature);
+        var result = SuccessBattery with { Metric = new MetricReading(temp, 21.125f) };
+        Assert.Contains("\"value\":21.13,", JsonRenderer.Render(result));
+        Assert.Contains("21.13", new HumanRenderer(false, new()).Render(result));
+    }
+
+    [Fact]
+    public void Json_UnknownMetricDetail_KeepsApostropheLiteral()
+    {
+        var json = JsonRenderer.Render(new CommandResult(Outcome.NotSent, new SatelliteCommand.Ping())
+        {
+            NotSentReason = NotSentReason.InvalidCommand, Detail = "unknown metric 'foo' at 5°",
+        });
+        Assert.Contains("unknown metric 'foo' at 5°", json);
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 namespace Mindy.Tests.Support;
 
-/// <summary>Honoured by <see cref="InMemoryStation"/> on the command channel's write side (Task 7).</summary>
+/// <summary>Honoured by <see cref="InMemoryStation"/> on the command channel's write side.</summary>
 internal enum WriteFault { None, FailAfterPartial, Block }
 
 /// <summary>

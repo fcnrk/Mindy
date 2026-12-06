@@ -12,6 +12,7 @@ public static class JsonRenderer
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, // output is never embedded in HTML
     };
 
     private sealed record SatelliteErrorDoc(int Code, string? Name);
@@ -49,7 +50,7 @@ public static class JsonRenderer
         ReplyMs = Ms(r.ReplyTime),
         StationRoundTripMs = Ms(r.StationRoundTrip),
         // Same 2-decimal rounding as the human line, so a float32 21.3 is not 21.299999237060547; integers are unchanged.
-        Value = r.Metric is { } m ? Math.Round(m.Value, 2) : null,
+        Value = r.Metric is { } m ? Math.Round(m.Value, 2, MidpointRounding.AwayFromZero) : null,
         Unit = r.Metric?.Info.Unit is { Length: > 0 } unit ? unit : null,
         SatelliteError = r.SatelliteErrorCode is { } code ? new(code, SatellitePacketCodec.ErrorName(code)) : null,
         Cause = r.UnknownCause is { } cause ? Snake(cause) : null,

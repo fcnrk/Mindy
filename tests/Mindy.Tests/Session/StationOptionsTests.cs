@@ -7,6 +7,8 @@ public class StationOptionsTests
 {
     [Fact] public void Defaults_AreValid() => Assert.Empty(new StationOptions().Validate());
 
+    [Fact] public void Default_ResponseTimeout_Is5s() => Assert.Equal(TimeSpan.FromSeconds(5), new StationOptions().ResponseTimeout);
+
     [Fact]
     public void Validate_ReportsEveryBadFieldAtOnce()
     {

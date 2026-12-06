@@ -1,7 +1,7 @@
 using System.CommandLine;
+using System.Reflection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Logging.Console;
+using Mindy.Cli.Logging;
 using Mindy.Cli.Rendering;
 using Mindy.Core.Protocol;
 using Mindy.Core.Session;
@@ -9,7 +9,7 @@ using Mindy.Core.Transport;
 
 namespace Mindy.Cli;
 
-/// <summary>Command line surface (design §6.1). Talks to the station only through <see cref="StationSession"/>.</summary>
+/// <summary>Command line surface (README "Run the client"). Talks to the station only through <see cref="StationSession"/>.</summary>
 public static class CliApp
 {
     public static async Task<int> RunAsync(string[] args, TextReader stdin, TextWriter stdout, TextWriter stderr, CtrlCSignal signal, bool color)
@@ -26,21 +26,29 @@ public static class CliApp
         var shutdownMs = Opt("--shutdown-timeout-ms", "Wait for the channels to close on exit (ms)", Ms(d.ShutdownTimeout));
         var json = Opt("--json", "Print the result as one JSON object", false);
         var verbose = Opt("--verbose", "Write structured log events as JSON lines on stderr", false);
+        var logFile = Opt<string?>("--log-file",
+            "JSON-lines log file (default: <local app data>/mindy/logs/mindy-<yyyyMMdd>.log, UTC date)", null);
+        var noLogFile = Opt("--no-log-file", "Do not write a log file", false);
+        var logFrames = Opt("--log-frames", "Also log every frame sent and received as hex (Trace level)", false);
 
         var metricName = new Argument<string>("name") { Description = "Metric: temperature, battery, uptime, resets" };
         var ping = new Command("ping", "Send PING to the satellite and wait for PONG");
         var metric = new Command("metric", "Read one satellite metric") { metricName };
         var root = new RootCommand("Satellite ground station client. Without a command, starts an interactive session.")
         {
-            host, commandPort, ackPort, responsePort, connectMs, writeMs, ackMs, responseMs, shutdownMs, json, verbose, ping, metric,
+            host, commandPort, ackPort, responsePort, connectMs, writeMs, ackMs, responseMs, shutdownMs, json, verbose,
+            logFile, noLogFile, logFrames, ping, metric,
         };
 
         root.SetAction(async (pr, _) =>
         {
             if (Options(pr) is not { } options) return ExitCodes.Usage;
-            using var loggers = Loggers(pr);
-            await using var session = NewSession(options, loggers);
-            return await new InteractiveShell(session, new HumanRenderer(color, options), stdin, stdout, stderr, signal).RunAsync();
+            return await LoggedAsync(pr, options, "interactive", async logs =>
+            {
+                await using var session = NewSession(options, logs.Factory);
+                return await new InteractiveShell(session, new HumanRenderer(color, options), stdin, stdout, stderr, signal,
+                    logs.Cli).RunAsync();
+            });
         });
         ping.SetAction((pr, _) => OneShotAsync(pr, null));
         metric.SetAction((pr, _) => OneShotAsync(pr, pr.GetValue(metricName)));
@@ -77,13 +85,33 @@ public static class CliApp
                 AckTimeout = TimeSpan.FromMilliseconds(pr.GetValue(ackMs)),
                 ResponseTimeout = TimeSpan.FromMilliseconds(pr.GetValue(responseMs)),
                 ShutdownTimeout = TimeSpan.FromMilliseconds(pr.GetValue(shutdownMs)),
+                LogFrameBytes = pr.GetValue(logFrames),
             };
             var errors = options.Validate();
-            foreach (var e in errors) stderr.WriteLine(e);
+            foreach (var e in errors) stderr.WriteLine(FlagMessage(e));
             return errors.Count == 0 ? options : null;
         }
 
-        ILoggerFactory Loggers(ParseResult pr) => pr.GetValue(verbose) ? JsonStderrLoggers() : NullLoggerFactory.Instance;
+        // Logging wraps the whole run: Started first, Exiting last (also on an internal error), the file closed after both.
+        async Task<int> LoggedAsync(ParseResult pr, StationOptions options, string mode, Func<CliLogging, Task<int>> run)
+        {
+            await using var logs = CliLogging.Create(pr.GetValue(verbose), pr.GetValue(noLogFile), pr.GetValue(logFile),
+                pr.GetValue(logFrames), stderr);
+            CliLog.Started(logs.Cli, Version, mode, options.Host, options.CommandPort, options.AckPort, options.ResponsePort,
+                Ms(options.ConnectTimeout), Ms(options.WriteTimeout), Ms(options.AckTimeout), Ms(options.ResponseTimeout),
+                Ms(options.ShutdownTimeout));
+            if (logs.File is { } file) CliLog.LogFileOpened(logs.Cli, file.Path);
+            var code = ExitCodes.Internal;
+            try
+            {
+                code = await run(logs);
+                return code;
+            }
+            finally
+            {
+                CliLog.Exiting(logs.Cli, code);
+            }
+        }
 
         async Task<int> OneShotAsync(ParseResult pr, string? metricText)
         {
@@ -102,7 +130,13 @@ public static class CliApp
                 return ExitCodes.Usage;
             }
 
-            using var loggers = Loggers(pr);
+            return await LoggedAsync(pr, options, metricText is null ? "ping" : "metric",
+                logs => SendOneAsync(options, logs.Factory, command, asJson, human, Print));
+        }
+
+        async Task<int> SendOneAsync(StationOptions options, ILoggerFactory loggers, SatelliteCommand command, bool asJson,
+                                     HumanRenderer human, Action<CommandResult> print)
+        {
             await using var session = NewSession(options, loggers);
             try
             {
@@ -115,7 +149,7 @@ public static class CliApp
             }
             catch (OperationCanceledException)
             {
-                Print(new CommandResult(Outcome.NotSent, command) { NotSentReason = NotSentReason.Cancelled });
+                print(new CommandResult(Outcome.NotSent, command) { NotSentReason = NotSentReason.Cancelled });
                 return ExitCodes.Interrupted;
             }
 
@@ -129,7 +163,7 @@ public static class CliApp
             {
                 signal.EndCommand();
             }
-            Print(result);
+            print(result);
             return ExitCode(result);
         }
     }
@@ -141,7 +175,10 @@ public static class CliApp
         Detail = $"unknown metric '{text}' (use {string.Join(", ", Metrics.All.Select(m => m.CliName))})",
     };
 
-    // Declare after the logger factory so the session is disposed (StopAsync) first and shutdown events are flushed too.
+    private static readonly string Version =
+        typeof(CliApp).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+
+    // Created inside the logging scope so the session is disposed (StopAsync) first and shutdown events are written too.
     private static StationSession NewSession(StationOptions options, ILoggerFactory loggers) => new(options,
         new TcpStationConnector(options), TimeProvider.System, loggers.CreateLogger<StationSession>(), IdAllocator.CreateRandom());
 
@@ -159,14 +196,20 @@ public static class CliApp
         _ => ExitCodes.Internal, // Busy: impossible with one command per process
     };
 
-    private static ILoggerFactory JsonStderrLoggers() => LoggerFactory.Create(b => b
-        .AddJsonConsole(o =>
-        {
-            o.UseUtcTimestamp = true;
-            o.TimestampFormat = "O";
-        })
-        .AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace)
-        .SetMinimumLevel(LogLevel.Trace));
+    private static readonly (string Property, string Flag)[] FlagNames =
+    [
+        ("ConnectTimeout", "--connect-timeout-ms"), ("WriteTimeout", "--write-timeout-ms"), ("AckTimeout", "--ack-timeout-ms"),
+        ("ResponseTimeout", "--response-timeout-ms"), ("ShutdownTimeout", "--shutdown-timeout-ms"),
+        ("CommandPort", "--command-port"), ("AckPort", "--ack-port"), ("ResponsePort", "--response-port"), ("Host", "--host"),
+    ];
+
+    /// <summary>Library validation messages name properties and print TimeSpans; the user typed flags in milliseconds.</summary>
+    private static string FlagMessage(string message)
+    {
+        foreach (var (property, flag) in FlagNames) message = message.Replace(property, flag);
+        return System.Text.RegularExpressions.Regex.Replace(message, @"\d+(\.\d+)?:\d\d:\d\d(\.\d+)?",
+            m => $"{TimeSpan.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture).TotalMilliseconds:0.###} ms");
+    }
 
     private static Option<T> Opt<T>(string name, string description, T defaultValue) => new(name)
     {

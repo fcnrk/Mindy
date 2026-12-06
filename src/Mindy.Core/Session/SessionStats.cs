@@ -2,13 +2,14 @@ namespace Mindy.Core.Session;
 
 public sealed record SessionStatsSnapshot(string? SessionId, TimeSpan? Uptime, int Commands, int Ok, int SatelliteErrors, int Unknown,
     int AckTimeouts, int UnmatchedAcks, int UnmatchedReplies, int UnattributedErrors, int InvalidPackets, long MissedResponseFrames,
-    TimeSpan? ReplyMin, TimeSpan? ReplyAvg, TimeSpan? ReplyMax);
+    TimeSpan? ReplyMin, TimeSpan? ReplyAvg, TimeSpan? ReplyMax, int CorruptFrames, int UnsolicitedPackets);
 
 /// <summary>Per-connection counters for <c>status</c>. Thread-safe: every access goes through one lock.</summary>
 internal sealed class SessionStats
 {
     private readonly Lock _gate = new();
-    private int _commands, _ok, _satelliteErrors, _unknown, _ackTimeouts, _unmatchedAcks, _unmatchedReplies, _unattributedErrors, _invalidPackets;
+    private int _commands, _ok, _satelliteErrors, _unknown, _ackTimeouts, _unmatchedAcks, _unmatchedReplies, _unattributedErrors, _invalidPackets,
+        _corruptFrames, _unsolicitedPackets;
     private long _missedResponseFrames;
     private int _replies;
     private TimeSpan _replyTotal;
@@ -41,6 +42,8 @@ internal sealed class SessionStats
     public void UnmatchedReply() { lock (_gate) _unmatchedReplies++; }
     public void UnattributedError() { lock (_gate) _unattributedErrors++; }
     public void InvalidPacket() { lock (_gate) _invalidPackets++; }
+    public void CorruptFrame() { lock (_gate) _corruptFrames++; }
+    public void UnsolicitedPacket() { lock (_gate) _unsolicitedPackets++; }
     public void MissedResponseFrames(long n) { lock (_gate) _missedResponseFrames += n; }
 
     public SessionStatsSnapshot Snapshot(string? sessionId, TimeSpan? uptime)
@@ -48,7 +51,7 @@ internal sealed class SessionStats
         lock (_gate)
         {
             return new(sessionId, uptime, _commands, _ok, _satelliteErrors, _unknown, _ackTimeouts, _unmatchedAcks, _unmatchedReplies,
-                _unattributedErrors, _invalidPackets, _missedResponseFrames, _replyMin, _replies == 0 ? null : _replyTotal / _replies, _replyMax);
+                _unattributedErrors, _invalidPackets, _missedResponseFrames, _replyMin, _replies == 0 ? null : _replyTotal / _replies, _replyMax, _corruptFrames, _unsolicitedPackets);
         }
     }
 }

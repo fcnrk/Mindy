@@ -5,8 +5,11 @@ namespace Mindy.Core.Protocol;
 /// <summary>Packet types (satellite protocol.h).</summary>
 public enum PacketType : byte { Ping = 0x01, GetMetric = 0x02, Pong = 0x81, MetricResponse = 0x82, Error = 0xFF }
 
-/// <summary>Why a satellite packet was rejected.</summary>
-public enum PacketError { TooShort, BadSync, LengthMismatch, BadChecksum, UnexpectedType, BadPayloadLength, UnknownMetric }
+/// <summary>
+/// Why a satellite packet was rejected. <see cref="UnexpectedType"/>: a command type (protocol.h) came back.
+/// <see cref="UndefinedType"/>: a well-formed packet whose type protocol.h does not define at all.
+/// </summary>
+public enum PacketError { TooShort, BadSync, LengthMismatch, BadChecksum, UnexpectedType, BadPayloadLength, UnknownMetric, UndefinedType }
 
 public abstract record SatelliteReply(uint CorrelationId);
 public sealed record PongReply(uint CorrelationId) : SatelliteReply(CorrelationId);
@@ -20,9 +23,9 @@ public sealed record ErrorReply(uint CorrelationId, byte Code) : SatelliteReply(
 /// </summary>
 public static class SatellitePacketCodec
 {
-    public const byte Sync = 0x7E; // comes from frame.h, don't know what it means tbh...
-    private const int Overhead = 4; // again, from frame.h, sync + type + length + checksum
-    private const int CorrSize = 4; // this one comes from protocol.h
+    public const byte Sync = 0x7E; // satellite frame.h FRAME_SYNC_BYTE: start-of-packet marker
+    private const int Overhead = 4; // satellite frame.h FRAME_OVERHEAD: sync + type + length + checksum
+    private const int CorrSize = 4; // satellite protocol.h CORRELATION_ID_SIZE
 
     public static byte[] EncodePing(uint correlationId) => Encode(PacketType.Ping, correlationId, []);
 
@@ -78,8 +81,10 @@ public static class SatellitePacketCodec
                 if (payload.Length != CorrSize + 1) return PacketError.BadPayloadLength;
                 reply = new ErrorReply(BinaryPrimitives.ReadUInt32LittleEndian(payload), payload[CorrSize]);
                 return null;
-            default:
+            case PacketType.Ping or PacketType.GetMetric:
                 return PacketError.UnexpectedType;
+            default:
+                return PacketError.UndefinedType;
         }
     }
 

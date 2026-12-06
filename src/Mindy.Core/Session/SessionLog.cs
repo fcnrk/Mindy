@@ -60,4 +60,39 @@ internal static partial class SessionLog
 
     [LoggerMessage(25, LogLevel.Warning, "Session {SessionId}: late reply for sequence {Sequence}, correlation {CorrelationId}")]
     public static partial void LateReply(ILogger logger, string sessionId, uint sequence, uint correlationId);
+
+    // Steps (30–32, 35–39) and station/satellite noise the session survives (33–34)
+    [LoggerMessage(30, LogLevel.Debug, "Session {SessionId}: connecting {Channel} channel to {Host}:{Port}")]
+    public static partial void ConnectAttempt(ILogger logger, string sessionId, ChannelRole channel, string host, int port);
+
+    [LoggerMessage(31, LogLevel.Debug, "Session {SessionId}: {Channel} frame received, sequence {Sequence}, {PayloadLength} payload bytes, station time {StationTimestampMs}")]
+    public static partial void FrameReceived(ILogger logger, string sessionId, ChannelRole channel, uint sequence, int payloadLength, ulong stationTimestampMs);
+
+    [LoggerMessage(32, LogLevel.Debug, "Session {SessionId}: command frame sent, sequence {Sequence}, correlation {CorrelationId}, {FrameLength} bytes")]
+    public static partial void CommandFrameSent(ILogger logger, string sessionId, uint sequence, uint correlationId, int frameLength);
+
+    [LoggerMessage(33, LogLevel.Warning, "Session {SessionId}: corrupt frame discarded on {Channel} channel, sequence {Sequence}: {Cause}")]
+    public static partial void CorruptFrameDiscarded(ILogger logger, string sessionId, ChannelRole channel, uint? sequence, FrameError cause);
+
+    [LoggerMessage(34, LogLevel.Information, "Session {SessionId}: unsolicited satellite packet in response frame {Sequence}, type {PacketType}, {Length} payload bytes")]
+    public static partial void UnsolicitedPacket(ILogger logger, string sessionId, uint sequence, string packetType, int length);
+
+    [LoggerMessage(35, LogLevel.Debug, "Session {SessionId}: deadlines armed for sequence {Sequence}: ACK {AckTimeoutMs} ms, reply {ResponseTimeoutMs} ms")]
+    public static partial void DeadlinesArmed(ILogger logger, string sessionId, uint sequence, double ackTimeoutMs, double responseTimeoutMs);
+
+    [LoggerMessage(36, LogLevel.Debug, "Session {SessionId}: state {From} -> {To}")]
+    public static partial void StateChanged(ILogger logger, string? sessionId, SessionState from, SessionState to);
+
+    [LoggerMessage(37, LogLevel.Debug, "Session {SessionId}: response frame {Sequence} decoded as {ReplyType}, correlation {CorrelationId}")]
+    public static partial void ReplyDecoded(ILogger logger, string sessionId, uint sequence, uint correlationId, string replyType);
+
+    [LoggerMessage(38, LogLevel.Debug, "Session {SessionId}: command rejected before the write: {Outcome} ({Reason})")]
+    public static partial void SendRejected(ILogger logger, string? sessionId, string outcome, string reason);
+
+    [LoggerMessage(40, LogLevel.Debug, "Session {SessionId}: response frame sequence {Sequence} is a duplicate or out of order (previous {Previous}); not counted as missed")]
+    public static partial void ResponseSequenceOutOfOrder(ILogger logger, string sessionId, uint previous, uint sequence);
+
+    /// <summary>Only when <see cref="StationOptions.LogFrameBytes"/> is set: frames carry satellite data.</summary>
+    [LoggerMessage(39, LogLevel.Trace, "Session {SessionId}: {Channel} frame {Direction} {Hex}")]
+    public static partial void FrameBytes(ILogger logger, string sessionId, ChannelRole channel, string direction, string hex);
 }

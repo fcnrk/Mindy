@@ -1,3 +1,5 @@
+using Mindy.Core.Transport;
+
 namespace Mindy.Core.Session;
 
 public sealed record StationOptions
@@ -11,8 +13,19 @@ public sealed record StationOptions
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan WriteTimeout { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan AckTimeout { get; init; } = TimeSpan.FromSeconds(1);
-    public TimeSpan ResponseTimeout { get; init; } = TimeSpan.FromSeconds(3);
+    public TimeSpan ResponseTimeout { get; init; } = TimeSpan.FromSeconds(5); // mock: replies up to 3.73 s in a 160-command sample
     public TimeSpan ShutdownTimeout { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Log every frame sent and received as hex (event 39, Trace). Off by default: frames carry satellite data.</summary>
+    public bool LogFrameBytes { get; init; }
+
+    public int Port(ChannelRole role) => role switch
+    {
+        ChannelRole.Command => CommandPort,
+        ChannelRole.Ack => AckPort,
+        ChannelRole.Response => ResponsePort,
+        _ => throw new ArgumentOutOfRangeException(nameof(role)),
+    };
 
     /// <summary>Returns every problem found; empty when valid. Each message starts with the property name.</summary>
     public IReadOnlyList<string> Validate()

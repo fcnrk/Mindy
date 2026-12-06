@@ -15,13 +15,7 @@ public sealed class TcpStationConnector(StationOptions options) : IStationConnec
     /// <summary>Disposing the returned stream closes the socket (NetworkStream owns it).</summary>
     public async ValueTask<Stream> ConnectAsync(ChannelRole role, CancellationToken ct)
     {
-        var port = role switch
-        {
-            ChannelRole.Command => options.CommandPort,
-            ChannelRole.Ack => options.AckPort,
-            ChannelRole.Response => options.ResponsePort,
-            _ => throw new ArgumentOutOfRangeException(nameof(role)),
-        };
+        var port = options.Port(role);
         var client = new TcpClient { NoDelay = true };
         try
         {
