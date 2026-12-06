@@ -12,8 +12,30 @@ namespace Mindy.Cli;
 /// <summary>Command line surface (README "Run the client"). Talks to the station only through <see cref="StationSession"/>.</summary>
 public static class CliApp
 {
-    public static async Task<int> RunAsync(string[] args, TextReader stdin, TextWriter stdout, TextWriter stderr, CtrlCSignal signal, bool color)
+    /// <param name="environment">Source of MINDY_* variables; null reads the process environment.</param>
+    public static async Task<int> RunAsync(string[] args, TextReader stdin, TextWriter stdout, TextWriter stderr, CtrlCSignal signal, bool color,
+                                           IReadOnlyDictionary<string, string>? environment = null)
     {
+        // Every option falls back to MINDY_<FLAG> (e.g. --ack-port → MINDY_ACK_PORT); a flag on the command line wins.
+        var envErrors = new List<string>();
+        Option<T> Opt<T>(string name, string description, T defaultValue)
+        {
+            var variable = EnvName(name);
+            var text = environment is null ? Environment.GetEnvironmentVariable(variable) : environment.GetValueOrDefault(variable);
+            var value = defaultValue;
+            if (!string.IsNullOrEmpty(text))
+            {
+                if (TryParse<T>(text, out var parsed)) value = parsed!;
+                else envErrors.Add($"{variable} must be {Expected<T>()} (got '{text}').");
+            }
+            return new Option<T>(name)
+            {
+                Description = $"{description} [env: {variable}]",
+                DefaultValueFactory = _ => value,
+                Recursive = true,
+            };
+        }
+
         var d = new StationOptions();
         var host = Opt("--host", "Ground station host", d.Host);
         var commandPort = Opt("--command-port", "Command channel TCP port", d.CommandPort);
@@ -54,8 +76,9 @@ public static class CliApp
         metric.SetAction((pr, _) => OneShotAsync(pr, pr.GetValue(metricName)));
 
         var parsed = root.Parse(args);
-        if (parsed.Errors.Count > 0)
+        if (parsed.Errors.Count > 0 || envErrors.Count > 0)
         {
+            foreach (var e in envErrors) stderr.WriteLine(e);
             foreach (var e in parsed.Errors) stderr.WriteLine(e.Message);
             return ExitCodes.Usage;
         }
@@ -211,12 +234,28 @@ public static class CliApp
             m => $"{TimeSpan.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture).TotalMilliseconds:0.###} ms");
     }
 
-    private static Option<T> Opt<T>(string name, string description, T defaultValue) => new(name)
+    private static string EnvName(string flag) => "MINDY_" + flag.TrimStart('-').Replace('-', '_').ToUpperInvariant();
+
+    private static bool TryParse<T>(string text, out T value)
     {
-        Description = description,
-        DefaultValueFactory = _ => defaultValue,
-        Recursive = true,
-    };
+        object? parsed = null;
+        if (typeof(T) == typeof(int))
+        {
+            if (int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var i))
+                parsed = i;
+        }
+        else if (typeof(T) == typeof(bool))
+        {
+            parsed = text.ToLowerInvariant() switch { "1" or "true" or "yes" => true, "0" or "false" or "no" => false, _ => null };
+        }
+        else parsed = text; // string options
+
+        value = parsed is T t ? t : default!;
+        return parsed is not null;
+    }
+
+    private static string Expected<T>() =>
+        typeof(T) == typeof(int) ? "a whole number" : typeof(T) == typeof(bool) ? "true/false, 1/0 or yes/no" : "text";
 
     private static int Ms(TimeSpan t) => (int)t.TotalMilliseconds;
 }

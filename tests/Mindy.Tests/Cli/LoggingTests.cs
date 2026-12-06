@@ -9,6 +9,7 @@ namespace Mindy.Tests.Cli;
 public sealed class LoggingTests : IDisposable
 {
     private readonly CancellationToken ct = TestContext.Current.CancellationToken;
+    private static readonly Dictionary<string, string> NoEnvironment = []; // ignore MINDY_* set on the dev machine
     private readonly DirectoryInfo dir = Directory.CreateTempSubdirectory("mindy-log-");
 
     public void Dispose() => dir.Delete(recursive: true);
@@ -19,7 +20,7 @@ public sealed class LoggingTests : IDisposable
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        var code = await CliApp.RunAsync(args, TextReader.Null, stdout, stderr, new CtrlCSignal(), color: false)
+        var code = await CliApp.RunAsync(args, TextReader.Null, stdout, stderr, new CtrlCSignal(), color: false, NoEnvironment)
             .WaitAsync(TimeSpan.FromSeconds(30), ct);
         return (code, stdout.ToString(), stderr.ToString());
     }

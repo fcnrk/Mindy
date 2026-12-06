@@ -9,6 +9,7 @@ namespace Mindy.Tests.Cli;
 public class OneShotTests
 {
     private readonly CancellationToken ct = TestContext.Current.CancellationToken;
+    private static readonly Dictionary<string, string> NoEnvironment = []; // ignore MINDY_* set on the dev machine
 
     private Task<(int Code, string Out, string Err)> RunAsync(params string[] args) => RunAsync(new CtrlCSignal(), args);
 
@@ -16,7 +17,7 @@ public class OneShotTests
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        var code = await CliApp.RunAsync([.. args, "--no-log-file"], TextReader.Null, stdout, stderr, signal, color: false)
+        var code = await CliApp.RunAsync([.. args, "--no-log-file"], TextReader.Null, stdout, stderr, signal, color: false, NoEnvironment)
             .WaitAsync(TimeSpan.FromSeconds(30), ct);
         return (code, stdout.ToString(), stderr.ToString());
     }
