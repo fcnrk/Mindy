@@ -428,19 +428,24 @@ public sealed class StationSession(StationOptions options, IStationConnector con
     private void OnResponseFrame(Connection c, StationFrame frame)
     {
         // GS §6: response frames carry their own incrementing sequence; the first after connect is the baseline.
-        if (c.LastResponseSeq is { } last && frame.Sequence != unchecked(last + 1))
+        // The baseline only moves forward, so a repeated or older frame cannot make a frame already seen look missing.
+        if (c.LastResponseSeq is not { } last) c.LastResponseSeq = frame.Sequence;
+        else
         {
-            // Forward distance modulo 2^32: 2..2^31 is a gap; 0 (duplicate) or beyond 2^31 (backwards) is out of order.
+            // Forward distance modulo 2^32: 1 is the next frame, 2..2^31 a gap; 0 (repeat) or beyond 2^31 (older) is out of order.
             uint distance = unchecked(frame.Sequence - last);
-            if (distance is >= 2 and <= 0x80000000u)
+            if (distance is >= 1 and <= 0x80000000u)
             {
-                long missed = distance - 1;
-                c.Stats.MissedResponseFrames(missed);
-                SessionLog.MissedResponseFrames(logger, c.SessionId, missed, frame.Sequence);
+                if (distance >= 2)
+                {
+                    long missed = distance - 1;
+                    c.Stats.MissedResponseFrames(missed);
+                    SessionLog.MissedResponseFrames(logger, c.SessionId, missed, frame.Sequence);
+                }
+                c.LastResponseSeq = frame.Sequence;
             }
             else SessionLog.ResponseSequenceOutOfOrder(logger, c.SessionId, last, frame.Sequence);
         }
-        c.LastResponseSeq = frame.Sequence;
 
         // Inner packet errors are skipped; the session continues (SAT-005).
         var error = SatellitePacketCodec.TryDecodeReply(frame.Payload, out var decoded);

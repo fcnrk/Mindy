@@ -308,6 +308,16 @@ public sealed class SessionCommandTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ResponseSequenceRepeat_DoesNotMoveBaselineBack()
+    {
+        await ConnectedAsync();
+        foreach (var seq in new uint[] { 10, 11, 10, 12 }) // 11 was seen, so 12 is the next frame, not a gap
+            await station.SendResponseAsync(TestPackets.Pong(7), responseSequence: seq);
+        await LogWait.ForEventAsync(logs, 21, 4);
+        Assert.Equal(0, session.GetStats().MissedResponseFrames);
+    }
+
+    [Fact]
     public async Task UnknownCorrelationReply_CountedUnmatched()
     {
         await ConnectedAsync();
