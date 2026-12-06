@@ -24,7 +24,7 @@ internal static partial class SessionLog
     public static partial void SessionStopped(ILogger logger, string sessionId);
 
     [LoggerMessage(6, LogLevel.Error, "Session {SessionId}: internal error on {Channel} channel")]
-    public static partial void InternalError(ILogger logger, string sessionId, ChannelRole channel, Exception exception);
+    public static partial void InternalError(ILogger logger, string sessionId, ChannelRole? channel, Exception exception);
 
     // Commands 10–19
     [LoggerMessage(10, LogLevel.Debug, "Session {SessionId}: command {Command} written, sequence {Sequence}, correlation {CorrelationId}")]

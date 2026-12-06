@@ -34,8 +34,8 @@ public sealed class StationSession(StationOptions options, IStationConnector con
     private int _connectAttempt; // bumped by each connect and by StopAsync; a stale attempt never publishes
     private bool _disposed;
 
-    // Task 6 allocates sequence/correlation ids here.
     private readonly IdAllocator _ids = ids;
+    private PendingCommand? _lastCompleted; // only the most recent: a reply to it is "late", not "unmatched"
 
     /// <summary>Raised once per lost session, after teardown, outside any lock. Never raised by <see cref="StopAsync"/>.</summary>
     public event Action<SessionLostInfo>? SessionLost;
@@ -96,6 +96,86 @@ public sealed class StationSession(StationOptions options, IStationConnector con
         SessionLog.SessionReady(logger, sessionId);
         return true;
     }
+
+    /// <summary>
+    /// Sends one command and waits for its outcome. Never throws for station or satellite behaviour: every path ends in a
+    /// <see cref="CommandResult"/>. Only a matching satellite reply is success; an ACK alone never is (OUT-003, OUT-005).
+    /// </summary>
+    public async Task<CommandResult> SendAsync(SatelliteCommand command, CancellationToken ct)
+    {
+        if (command is SatelliteCommand.GetMetric g && !Metrics.TryGet((byte)g.Metric, out _))
+            return NotSent(command, NotSentReason.InvalidCommand);
+        Connection? c;
+        lock (_gate) c = _state == SessionState.Ready ? _current : null;
+        if (c is null) return NotSent(command, NotSentReason.NotConnected); // before ids.Next(): no ids consumed
+        if (ct.IsCancellationRequested) return NotSent(command, NotSentReason.Cancelled);
+
+        var (seq, corr) = _ids.Next();
+        var pending = new PendingCommand(seq, corr, command, time);
+        if (Interlocked.CompareExchange(ref c.Pending, pending, null) != null)
+            return new CommandResult(Outcome.Busy, command);
+        // Pairs with Teardown (TornDown set, then Pending read): one of the two always sees the other.
+        if (Volatile.Read(ref c.TornDown) == 1)
+        {
+            Interlocked.CompareExchange(ref c.Pending, null, pending);
+            return NotSent(command, NotSentReason.NotConnected);
+        }
+
+        CommandResult result;
+        try
+        {
+            var packet = command switch
+            {
+                SatelliteCommand.GetMetric m => SatellitePacketCodec.EncodeGetMetric(corr, m.Metric),
+                _ => SatellitePacketCodec.EncodePing(corr),
+            };
+            var frame = StationFrameCodec.Encode(seq, (ulong)time.GetUtcNow().ToUnixTimeMilliseconds(), packet);
+            var stream = c.Streams[(int)ChannelRole.Command];
+            var written = false;
+            try
+            {
+                // Task 7: write timeout and fault classification.
+                await stream.WriteAsync(frame, ct);
+                await stream.FlushAsync(ct);
+                written = true;
+            }
+            catch (Exception e)
+            {
+                // The write call started: part of the frame may be on the wire (OUT-005, CON-003).
+                pending.TryComplete(p => p.Result(Outcome.OutcomeUnknown) with { UnknownCause = UnknownCause.WriteFailed, Detail = e.Message });
+                Teardown(c, ChannelRole.Command, $"write failed: {e.Message}");
+            }
+            if (written)
+            {
+                pending.MarkWritten(time.GetTimestamp());
+                ArmDeadlines(c, pending);
+                SessionLog.CommandWritten(logger, c.SessionId, Describe(command), seq, corr);
+            }
+            result = await pending.Task;
+        }
+        finally
+        {
+            Volatile.Write(ref _lastCompleted, pending);
+            Interlocked.CompareExchange(ref c.Pending, null, pending);
+        }
+
+        _stats.Record(result);
+        SessionLog.CommandCompleted(logger, c.SessionId, seq, corr, result.Outcome.ToString(),
+            result.UnknownCause?.ToString() ?? result.Detail, result.ReplyTime?.TotalMilliseconds);
+        return result;
+    }
+
+    /// <summary>Task 7: ACK and reply deadlines start here, from write completion (TMO-002).</summary>
+    private static void ArmDeadlines(Connection c, PendingCommand pending) { }
+
+    private static CommandResult NotSent(SatelliteCommand command, NotSentReason reason) =>
+        new(Outcome.NotSent, command) { NotSentReason = reason };
+
+    private static string Describe(SatelliteCommand command) => command switch
+    {
+        SatelliteCommand.GetMetric m => $"GET_METRIC {m.Metric}",
+        _ => "PING",
+    };
 
     public SessionStatsSnapshot GetStats()
     {
@@ -248,13 +328,89 @@ public sealed class StationSession(StationOptions options, IStationConnector con
         // GS §5.2: an ACK frame's payload is empty.
         if (frame.Payload.Length != 0)
             throw new StationProtocolException(FrameError.NonEmptyAckPayload, $"ACK frame carries {frame.Payload.Length} payload bytes.");
-        // Task 6: match against the pending command.
+        // GS §5.2: the ACK echoes the command frame's sequence and carries the antenna-send time.
+        var p = Volatile.Read(ref c.Pending);
+        if (p?.Sequence == frame.Sequence)
+        {
+            var latency = p.MarkAcked(frame.TimestampMs, time.GetTimestamp());
+            SessionLog.AckReceived(logger, c.SessionId, p.Sequence, p.CorrelationId, latency?.TotalMilliseconds ?? 0);
+            return;
+        }
+        _stats.UnmatchedAck();
+        SessionLog.UnmatchedAck(logger, c.SessionId, frame.Sequence);
     }
 
     private void OnResponseFrame(Connection c, StationFrame frame)
     {
-        // Task 6: sequence continuity, decode, match against the pending command.
+        // GS §6: response frames carry their own incrementing sequence; the first after connect is the baseline.
+        if (c.LastResponseSeq is { } last && frame.Sequence != unchecked(last + 1))
+        {
+            long missed = unchecked(frame.Sequence - last - 1);
+            _stats.MissedResponseFrames(missed);
+            SessionLog.MissedResponseFrames(logger, c.SessionId, missed, frame.Sequence);
+        }
+        c.LastResponseSeq = frame.Sequence;
+
+        // Inner packet errors are skipped; the session continues (SAT-005).
+        if (SatellitePacketCodec.TryDecodeReply(frame.Payload, out var decoded) is { } error)
+        {
+            _stats.InvalidPacket();
+            SessionLog.InvalidPacket(logger, c.SessionId, frame.Sequence, error);
+            return;
+        }
+        var reply = decoded!;
+        if (reply is ErrorReply { CorrelationId: 0 } unattributed) // satellite handlers.c: no correlation to answer
+        {
+            _stats.UnattributedError();
+            SessionLog.UnattributedError(logger, c.SessionId, unattributed.Code, SatellitePacketCodec.ErrorName(unattributed.Code));
+            return;
+        }
+
+        var target = Volatile.Read(ref c.Pending) is { } p && p.CorrelationId == reply.CorrelationId ? p : null;
+        if (target is null)
+        {
+            if (Volatile.Read(ref _lastCompleted) is { } done && done.CorrelationId == reply.CorrelationId)
+                SessionLog.LateReply(logger, c.SessionId, done.Sequence, done.CorrelationId);
+            else
+                Unmatched(c, reply);
+            return;
+        }
+        if (!Fits(target.Command, reply))
+        {
+            Unmatched(c, reply);
+            return;
+        }
+
+        var completed = target.TryComplete(pc => reply switch
+        {
+            ErrorReply e => pc.Result(Outcome.SatelliteError, frame.TimestampMs) with
+            {
+                SatelliteErrorCode = e.Code,
+                Detail = SatellitePacketCodec.ErrorName(e.Code),
+            },
+            MetricReply m => pc.Result(Outcome.Success, frame.TimestampMs) with
+            {
+                Metric = new MetricReading(Metrics.All.First(i => i.Id == m.Metric), m.Value),
+            },
+            _ => pc.Result(Outcome.Success, frame.TimestampMs),
+        });
+        if (!completed) SessionLog.LateReply(logger, c.SessionId, target.Sequence, target.CorrelationId);
     }
+
+    private void Unmatched(Connection c, SatelliteReply reply)
+    {
+        _stats.UnmatchedReply();
+        SessionLog.UnmatchedReply(logger, c.SessionId, reply.GetType().Name, reply.CorrelationId);
+    }
+
+    /// <summary>OUT-003: the reply type (and metric id) must answer the command; ERROR answers any command.</summary>
+    private static bool Fits(SatelliteCommand command, SatelliteReply reply) => (command, reply) switch
+    {
+        (_, ErrorReply) => true,
+        (SatelliteCommand.Ping, PongReply) => true,
+        (SatelliteCommand.GetMetric g, MetricReply m) => m.Metric == g.Metric,
+        _ => false,
+    };
 
     /// <summary>Runs at most once per connection. Returns false when the connection was already torn down.</summary>
     private bool Teardown(Connection c, ChannelRole? role, string cause)
@@ -270,7 +426,15 @@ public sealed class StationSession(StationOptions options, IStationConnector con
             try { s.Dispose(); }
             catch (Exception) { /* closing anyway; nothing useful to do */ }
         }
-        ResolvePendingOnTeardown(cause);
+        try
+        {
+            ResolvePendingOnTeardown(c, cause);
+        }
+        catch (Exception e)
+        {
+            // A bug here must not stop SessionLost from being raised.
+            SessionLog.InternalError(logger, c.SessionId, role, e);
+        }
         if (role is not { } r) return true;
 
         SessionLog.SessionLost(logger, c.SessionId, r, cause);
@@ -286,8 +450,13 @@ public sealed class StationSession(StationOptions options, IStationConnector con
         return true;
     }
 
-    // Task 6: complete the pending command as OutcomeUnknown(SessionLost) with this cause.
-    private void ResolvePendingOnTeardown(string cause) { }
+    /// <summary>OUT-005: a command written on this connection (and only this one) can no longer be answered.</summary>
+    private static void ResolvePendingOnTeardown(Connection c, string cause) =>
+        Volatile.Read(ref c.Pending)?.TryComplete(p => p.Result(Outcome.OutcomeUnknown) with
+        {
+            UnknownCause = UnknownCause.SessionLost,
+            Detail = cause,
+        });
 
     /// <summary>Everything belonging to one connect; loops of an old connection can never touch a newer one.</summary>
     private sealed class Connection(string sessionId, Stream[] streams, long connectedAt)
@@ -298,5 +467,7 @@ public sealed class StationSession(StationOptions options, IStationConnector con
         public CancellationTokenSource Cts { get; } = new();
         public Task[] Loops = [];
         public int TornDown;
+        public PendingCommand? Pending; // the one command in flight on this connection
+        public uint? LastResponseSeq;   // response loop only
     }
 }

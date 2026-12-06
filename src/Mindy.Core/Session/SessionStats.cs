@@ -26,6 +26,34 @@ internal sealed class SessionStats
         }
     }
 
+    /// <summary>Once per written command. Reply min/avg/max cover commands answered by the satellite.</summary>
+    public void Record(CommandResult r)
+    {
+        lock (_gate)
+        {
+            _commands++;
+            switch (r.Outcome)
+            {
+                case Outcome.Success: _ok++; break;
+                case Outcome.SatelliteError: _satelliteErrors++; break;
+                case Outcome.OutcomeUnknown: _unknown++; break;
+            }
+            if (r.Outcome is Outcome.Success or Outcome.SatelliteError && r.ReplyTime is { } t)
+            {
+                _replies++;
+                _replyTotal += t;
+                if (_replyMin is null || t < _replyMin) _replyMin = t;
+                if (_replyMax is null || t > _replyMax) _replyMax = t;
+            }
+        }
+    }
+
+    public void UnmatchedAck() { lock (_gate) _unmatchedAcks++; }
+    public void UnmatchedReply() { lock (_gate) _unmatchedReplies++; }
+    public void UnattributedError() { lock (_gate) _unattributedErrors++; }
+    public void InvalidPacket() { lock (_gate) _invalidPackets++; }
+    public void MissedResponseFrames(long n) { lock (_gate) _missedResponseFrames += n; }
+
     public SessionStatsSnapshot Snapshot(string? sessionId, TimeSpan? uptime)
     {
         lock (_gate)
