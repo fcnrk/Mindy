@@ -39,9 +39,15 @@ internal sealed class PendingCommand(uint sequence, uint correlationId, Satellit
         }
     }
 
-    public void MarkAckTimedOut()
+    /// <summary>True when this call recorded the miss: not acked, not yet complete, not already recorded.</summary>
+    public bool MarkAckTimedOut()
     {
-        lock (_gate) _ackTimedOut = true;
+        lock (_gate)
+        {
+            if (_ackSeen || _ackTimedOut || _tcs.Task.IsCompleted) return false;
+            _ackTimedOut = true;
+            return true;
+        }
     }
 
     /// <summary>Builds the result under the lock and sets it. False when a result was already set (the caller is late).</summary>

@@ -4,7 +4,7 @@ public sealed record SessionStatsSnapshot(string? SessionId, TimeSpan? Uptime, i
     int AckTimeouts, int UnmatchedAcks, int UnmatchedReplies, int UnattributedErrors, int InvalidPackets, long MissedResponseFrames,
     TimeSpan? ReplyMin, TimeSpan? ReplyAvg, TimeSpan? ReplyMax);
 
-/// <summary>Per-session counters for <c>status</c>. Thread-safe: every access goes through one lock.</summary>
+/// <summary>Per-connection counters for <c>status</c>. Thread-safe: every access goes through one lock.</summary>
 internal sealed class SessionStats
 {
     private readonly Lock _gate = new();
@@ -13,18 +13,6 @@ internal sealed class SessionStats
     private int _replies;
     private TimeSpan _replyTotal;
     private TimeSpan? _replyMin, _replyMax;
-
-    public void Reset()
-    {
-        lock (_gate)
-        {
-            _commands = _ok = _satelliteErrors = _unknown = _ackTimeouts = _unmatchedAcks = _unmatchedReplies = _unattributedErrors = _invalidPackets = 0;
-            _missedResponseFrames = 0;
-            _replies = 0;
-            _replyTotal = TimeSpan.Zero;
-            _replyMin = _replyMax = null;
-        }
-    }
 
     /// <summary>Once per written command. Reply min/avg/max cover commands answered by the satellite.</summary>
     public void Record(CommandResult r)
@@ -48,6 +36,7 @@ internal sealed class SessionStats
         }
     }
 
+    public void AckTimeout() { lock (_gate) _ackTimeouts++; }
     public void UnmatchedAck() { lock (_gate) _unmatchedAcks++; }
     public void UnmatchedReply() { lock (_gate) _unmatchedReplies++; }
     public void UnattributedError() { lock (_gate) _unattributedErrors++; }

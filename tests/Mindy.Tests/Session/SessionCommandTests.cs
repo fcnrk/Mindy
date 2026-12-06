@@ -282,4 +282,71 @@ public sealed class SessionCommandTests : IAsyncDisposable
         }
         Assert.Equal(iterations, logs.GetSnapshot().Count(l => l.Id.Id == 13));
     }
+
+    [Theory]
+    [InlineData(0xFFFFFFFFu, 0u, 0L)]
+    [InlineData(0xFFFFFFFEu, 1u, 2L)]
+    public async Task ResponseSequenceWrap_CountsGapModulo2Pow32(uint first, uint second, long missed)
+    {
+        await ConnectedAsync();
+        await station.SendResponseAsync(TestPackets.Pong(7), responseSequence: first);
+        await station.SendResponseAsync(TestPackets.Pong(7), responseSequence: second);
+        await LogWait.ForEventAsync(logs, 21, 2); // both frames processed (unknown correlation)
+        Assert.Equal(missed, session.GetStats().MissedResponseFrames);
+    }
+
+    [Fact]
+    public async Task UnknownCorrelationReply_CountedUnmatched()
+    {
+        await ConnectedAsync();
+        var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
+        var cmd = await CommandAsync();
+        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId + 1), responseSequence: 1);
+        await LogWait.ForEventAsync(logs, 21);
+        Assert.False(send.IsCompleted);
+        Assert.Equal(1, session.GetStats().UnmatchedReplies);
+        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId), responseSequence: 2);
+        Assert.Equal(Outcome.Success, (await Done(send)).Outcome);
+    }
+
+    [Fact]
+    public async Task AckAfterItsReply_LoggedNotUnmatched()
+    {
+        await ConnectedAsync();
+        var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
+        var cmd = await CommandAsync();
+        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId), responseSequence: 1);
+        Assert.Equal(Outcome.Success, (await Done(send)).Outcome);
+        await station.SendAckAsync(cmd.Sequence);
+        await LogWait.ForEventAsync(logs, 11);
+        Assert.Equal(0, session.GetStats().UnmatchedAcks);
+        Assert.DoesNotContain(logs.GetSnapshot(), l => l.Id.Id == 20);
+    }
+
+    [Fact]
+    public async Task OldCommandCompletingAfterReconnect_NotCountedInNewSession()
+    {
+        await ConnectedAsync();
+        var gate = new GatedContext();
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(gate); // SendAsync's continuation waits for the gate
+        Task<CommandResult> send;
+        try { send = session.SendAsync(new SatelliteCommand.Ping(), ct); }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        await CommandAsync();
+        await session.StopAsync();       // resolves the command; its bookkeeping is held back
+        await ConnectedAsync();          // new session
+        gate.Open();
+        Assert.Equal(UnknownCause.SessionLost, (await Done(send)).UnknownCause);
+        Assert.Equal(0, session.GetStats().Commands);
+    }
+
+    /// <summary>Holds every posted continuation until <see cref="Open"/>.</summary>
+    private sealed class GatedContext : SynchronizationContext
+    {
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Open() => _open.TrySetResult();
+        public override void Post(SendOrPostCallback d, object? state) =>
+            _open.Task.ContinueWith(_ => d(state), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
 }

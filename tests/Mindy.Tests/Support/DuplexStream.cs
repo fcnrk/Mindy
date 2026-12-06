@@ -3,8 +3,11 @@ namespace Mindy.Tests.Support;
 /// <summary>Honoured by <see cref="InMemoryStation"/> on the command channel's write side (Task 7).</summary>
 internal enum WriteFault { None, FailAfterPartial, Block }
 
-/// <summary>Client end of an in-memory channel: reads from one stream, writes to another. Disposing disposes both.</summary>
-internal sealed class DuplexStream(Stream read, Stream write) : Stream
+/// <summary>
+/// Client end of an in-memory channel: reads from one stream, writes to another (through <paramref name="writer"/> when given,
+/// so the station can inject write faults). Disposing disposes both.
+/// </summary>
+internal sealed class DuplexStream(Stream read, Stream write, Func<Stream, ReadOnlyMemory<byte>, CancellationToken, ValueTask>? writer = null) : Stream
 {
     private readonly TaskCompletionSource<int> _readFault = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
@@ -24,10 +27,10 @@ internal sealed class DuplexStream(Stream read, Stream write) : Stream
         ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
-        write.WriteAsync(buffer, cancellationToken);
+        writer?.Invoke(write, buffer, cancellationToken) ?? write.WriteAsync(buffer, cancellationToken);
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        write.WriteAsync(buffer, offset, count, cancellationToken);
+        WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override Task FlushAsync(CancellationToken cancellationToken) => write.FlushAsync(cancellationToken);
 

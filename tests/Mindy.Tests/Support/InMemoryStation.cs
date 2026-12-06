@@ -22,8 +22,13 @@ internal sealed class InMemoryStation : IStationConnector
     /// <summary>Runs before a connect succeeds: throw to refuse, await forever (honouring the token) to stall.</summary>
     public Func<ChannelRole, CancellationToken, Task>? OnConnect;
 
-    /// <summary>Declared here, honoured from Task 7.</summary>
+    private readonly TaskCompletionSource _commandWriteBlocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Applied to every later client write on the command channel.</summary>
     public WriteFault CommandWriteFault { get; set; }
+
+    /// <summary>Completes once a client write is parked by <see cref="WriteFault.Block"/>.</summary>
+    public Task CommandWriteBlocked => _commandWriteBlocked.Task.WaitAsync(HelperCap);
 
     public IReadOnlyList<DuplexStream> ClientStreams
     {
@@ -35,13 +40,29 @@ internal sealed class InMemoryStation : IStationConnector
         if (OnConnect is { } hook) await hook(role, ct);
         var toClient = new Pipe();
         var toStation = new Pipe();
-        var client = new DuplexStream(toClient.Reader.AsStream(), toStation.Writer.AsStream());
+        var client = new DuplexStream(toClient.Reader.AsStream(), toStation.Writer.AsStream(),
+            role == ChannelRole.Command ? WriteCommandAsync : null);
         lock (_gate)
         {
             _latest[role] = new Channel(toClient, toStation.Reader.AsStream(), client);
             _clientStreams.Add(client);
         }
         return client;
+    }
+
+    private async ValueTask WriteCommandAsync(Stream to, ReadOnlyMemory<byte> buffer, CancellationToken ct)
+    {
+        switch (CommandWriteFault)
+        {
+            case WriteFault.FailAfterPartial:
+                await to.WriteAsync(buffer[..Math.Min(5, buffer.Length)], ct);
+                throw new IOException("injected: connection reset after a partial write");
+            case WriteFault.Block:
+                _commandWriteBlocked.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct); // only the caller's token ends it
+                break;
+        }
+        await to.WriteAsync(buffer, ct);
     }
 
     /// <summary>Reads the next command frame the client wrote and parses its satellite packet (satellite protocol.h layout).</summary>
