@@ -95,17 +95,4 @@ public class FrameReaderTests
         var r = new FrameReader(new ChunkedStream(StationFrameCodec.Encode(1, 1, payload), chunk: 100));
         Assert.Equal(payload, (await r.ReadAsync(TestContext.Current.CancellationToken))!.Value.Payload);
     }
-
-    [Fact]
-    public async Task BadCrc_ThenValidFrame_ReaderStaysAligned()
-    {
-        var bad = StationFrameCodec.Encode(1, 1, [1, 2, 3]);
-        bad[^1] ^= 0xFF;
-        var r = new FrameReader(new ChunkedStream([.. bad, .. StationFrameCodec.Encode(2, 2, [4, 5])], chunk: 1000));
-        var ex = await Assert.ThrowsAsync<StationProtocolException>(async () => await r.ReadAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(FrameError.BadCrc, ex.Error);
-        var good = await r.ReadAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(2u, good!.Value.Sequence);
-        Assert.Equal(new byte[] { 4, 5 }, good.Value.Payload);
-    }
 }

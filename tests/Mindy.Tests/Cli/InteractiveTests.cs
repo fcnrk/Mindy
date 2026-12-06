@@ -216,11 +216,11 @@ public class InteractiveTests
     {
         var r = new HumanRenderer(false, new());
         var s = new SessionStatsSnapshot("3f2a91c0", new TimeSpan(0, 4, 12), 7, 6, 0, 1, 0, 0, 2, 0, 0, 1,
-            TimeSpan.FromMilliseconds(980), TimeSpan.FromMilliseconds(1120), TimeSpan.FromMilliseconds(1310), CorruptFrames: 3, UnsolicitedPackets: 4);
+            TimeSpan.FromMilliseconds(980), TimeSpan.FromMilliseconds(1120), TimeSpan.FromMilliseconds(1310), UnsolicitedPackets: 4);
         Assert.Equal(
             "session 3f2a91c0 · up 00:04:12 · commands 7 (ok 6, satellite error 0, unknown 1)\n" +
             "reply min/avg/max 0.98/1.12/1.31 s · ack timeouts 0 · unmatched replies 2 · missed response frames 1\n" +
-            "unmatched acks 0 · unattributed errors 0 · invalid packets 0 · unsolicited packets 4 · corrupt frames 3",
+            "unmatched acks 0 · unattributed errors 0 · invalid packets 0 · unsolicited packets 4",
             r.RenderStatus(s, SessionState.Ready).ReplaceLineEndings("\n"));
         Assert.StartsWith("reply min/avg/max -/-/- s ·",
             r.RenderStatus(s with { ReplyMin = null, ReplyAvg = null, ReplyMax = null }, SessionState.Ready).ReplaceLineEndings("\n").Split('\n')[1]);

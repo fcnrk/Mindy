@@ -394,20 +394,9 @@ public sealed class StationSession(StationOptions options, IStationConnector con
         var reader = new FrameReader(c.Streams[(int)role]);
         while (true)
         {
-            StationFrame? frame;
-            try
-            {
-                frame = await reader.ReadAsync(token);
-            }
-            catch (StationProtocolException e) when (e.Error == FrameError.BadCrc)
-            {
-                // GS §4: header and length were valid, so the reader is still aligned; drop the frame, keep the session.
-                // Its payload is never used. Bad magic/version/length still tear down: the next boundary is unknown.
-                c.Stats.CorruptFrame();
-                SessionLog.CorruptFrameDiscarded(logger, c.SessionId, role, e.Sequence, e.Error);
-                continue;
-            }
-            if (frame is not { } f) return "closed by peer";
+            // Any frame error, a bad CRC included, propagates and ends the session (GS-005): a corrupted length would
+            // leave the reader at an unknown boundary, so no frame after it can be trusted.
+            if (await reader.ReadAsync(token) is not { } f) return "closed by peer";
             SessionLog.FrameReceived(logger, c.SessionId, role, f.Sequence, f.Payload.Length, f.TimestampMs);
             // A frame that passed every check re-encodes to exactly the bytes read (GS §4), so no copy is kept.
             if (options.LogFrameBytes) LogFrame(c, role, "in", StationFrameCodec.Encode(f.Sequence, f.TimestampMs, f.Payload));
@@ -545,7 +534,8 @@ public sealed class StationSession(StationOptions options, IStationConnector con
         }
         try
         {
-            ResolvePendingOnTeardown(c, cause);
+            // Name the channel so the operator sees what failed, e.g. "response channel closed by peer".
+            ResolvePendingOnTeardown(c, role is { } lost ? $"{lost.ToString().ToLowerInvariant()} channel {cause}" : cause);
         }
         catch (Exception e)
         {

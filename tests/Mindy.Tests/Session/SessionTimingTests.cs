@@ -99,7 +99,7 @@ public sealed class SessionTimingTests : IAsyncDisposable
         time.Advance(TimeSpan.FromMilliseconds(1));
         var r = await Done(send);
         Assert.Equal(UnknownCause.Timeout, r.UnknownCause);
-        Assert.Equal(Reply, r.ReplyTime);
+        Assert.Null(r.ReplyTime); // no reply arrived, so there is no reply time
     }
 
     [Fact]
@@ -197,6 +197,7 @@ public sealed class SessionTimingTests : IAsyncDisposable
         await cts.CancelAsync();
         var r = await Done(sendA);
         Assert.Equal((Outcome.OutcomeUnknown, UnknownCause.Cancelled), (r.Outcome, r.UnknownCause));
+        Assert.Null(r.ReplyTime);
         Assert.Equal(SessionState.Ready, session.State);
 
         var sendB = session.SendAsync(new SatelliteCommand.Ping(), ct);

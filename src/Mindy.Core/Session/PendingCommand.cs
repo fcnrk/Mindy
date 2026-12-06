@@ -73,7 +73,10 @@ internal sealed class PendingCommand(uint sequence, uint correlationId, Satellit
                 AckSeen = _ackSeen,
                 AckTimedOut = _ackTimedOut,
                 AckLatency = AckLatency(),
-                ReplyTime = _writeCompletedTimestamp is { } w ? time.GetElapsedTime(w, now) : null,
+                // Only a reply has a reply time; for an unanswered command it would just measure the wait.
+                ReplyTime = outcome is Outcome.Success or Outcome.SatelliteError && _writeCompletedTimestamp is { } w
+                    ? time.GetElapsedTime(w, now)
+                    : null,
                 StationRoundTrip = _ackSeen && responseStationMs is { } r
                     ? TimeSpan.FromMilliseconds((long)r - (long)_ackStationMs)
                     : null,

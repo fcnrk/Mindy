@@ -164,6 +164,19 @@ public class OneShotTests
     }
 
     [Fact]
+    public async Task OneShot_Json_DroppedReply_HasNoReplyMs()
+    {
+        await using var station = await LoopbackStation.StartAsync();
+        station.DropReplies = true;
+        var (code, stdout, _) = await RunAsync(["ping", "--json", "--response-timeout-ms", "200", "--ack-timeout-ms", "100", .. station.Args]);
+        Assert.Equal(ExitCodes.Unknown, code);
+        var root = JsonDocument.Parse(stdout).RootElement;
+        Assert.Equal("outcome_unknown", root.GetProperty("outcome").GetString());
+        Assert.False(root.TryGetProperty("replyMs", out _)); // no reply arrived, so no reply time
+        Assert.True(root.TryGetProperty("ackLatencyMs", out _)); // the ACK did arrive
+    }
+
+    [Fact]
     public async Task OneShot_SatelliteError_Exit4()
     {
         await using var station = await LoopbackStation.StartAsync();

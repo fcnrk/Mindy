@@ -61,7 +61,7 @@ internal static partial class SessionLog
     [LoggerMessage(25, LogLevel.Warning, "Session {SessionId}: late reply for sequence {Sequence}, correlation {CorrelationId}")]
     public static partial void LateReply(ILogger logger, string sessionId, uint sequence, uint correlationId);
 
-    // Steps (30–32, 35–39) and station/satellite noise the session survives (33–34)
+    // Steps (30–32, 35–39) and satellite noise the session survives (34)
     [LoggerMessage(30, LogLevel.Debug, "Session {SessionId}: connecting {Channel} channel to {Host}:{Port}")]
     public static partial void ConnectAttempt(ILogger logger, string sessionId, ChannelRole channel, string host, int port);
 
@@ -71,8 +71,7 @@ internal static partial class SessionLog
     [LoggerMessage(32, LogLevel.Debug, "Session {SessionId}: command frame sent, sequence {Sequence}, correlation {CorrelationId}, {FrameLength} bytes")]
     public static partial void CommandFrameSent(ILogger logger, string sessionId, uint sequence, uint correlationId, int frameLength);
 
-    [LoggerMessage(33, LogLevel.Warning, "Session {SessionId}: corrupt frame discarded on {Channel} channel, sequence {Sequence}: {Cause}")]
-    public static partial void CorruptFrameDiscarded(ILogger logger, string sessionId, ChannelRole channel, uint? sequence, FrameError cause);
+    // 33 (CorruptFrameDiscarded) is retired: a bad CRC now ends the session (event 4). Do not reuse the id.
 
     [LoggerMessage(34, LogLevel.Information, "Session {SessionId}: unsolicited satellite packet in response frame {Sequence}, type {PacketType}, {Length} payload bytes")]
     public static partial void UnsolicitedPacket(ILogger logger, string sessionId, uint sequence, string packetType, int length);

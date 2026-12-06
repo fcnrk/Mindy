@@ -252,7 +252,8 @@ public sealed class SessionCommandTests : IAsyncDisposable
         var r = await Done(send);
         Assert.Equal(Outcome.OutcomeUnknown, r.Outcome);
         Assert.Equal(UnknownCause.SessionLost, r.UnknownCause);
-        Assert.Equal("closed by peer", r.Detail);
+        Assert.Null(r.ReplyTime);
+        Assert.Equal("response channel closed by peer", r.Detail); // the channel is named for the operator
         var s = session.GetStats();
         Assert.Equal((1, 1), (s.Commands, s.Unknown));
         Assert.Single(logs.GetSnapshot(), l => l.Id.Id == 13);
@@ -335,25 +336,22 @@ public sealed class SessionCommandTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task BadCrcResponseFrame_Discarded_SessionStaysReady()
+    public async Task BadCrcResponseFrame_ClosesSession_PayloadNeverUsed()
     {
         await ConnectedAsync();
         var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
         var cmd = await CommandAsync();
         var bad = StationFrameCodec.Encode(1, 2_000, TestPackets.Pong(cmd.CorrelationId));
-        bad[^1] ^= 0xFF;
+        bad[^1] ^= 0xFF; // a valid PONG inside, but the frame cannot be trusted (GS-005)
         await station.SendRawAsync(ChannelRole.Response, bad);
-        await LogWait.ForEventAsync(logs, 33);
-        Assert.False(send.IsCompleted); // the bad frame's payload is never used
-        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId), responseSequence: 2);
-        Assert.Equal(Outcome.Success, (await Done(send)).Outcome);
-        Assert.Equal(1, session.GetStats().CorruptFrames);
-        Assert.Equal(SessionState.Ready, session.State);
-        Assert.DoesNotContain(logs.GetSnapshot(), l => l.Id.Id == 4);
+        var r = await Done(send);
+        Assert.Equal((Outcome.OutcomeUnknown, UnknownCause.SessionLost), (r.Outcome, r.UnknownCause));
+        Assert.Equal("response channel protocol error: BadCrc", r.Detail);
+        Assert.Equal(SessionState.Closed, session.State);
     }
 
     [Fact]
-    public async Task BadCrcAckFrame_Discarded()
+    public async Task BadCrcAckFrame_ClosesSession()
     {
         await ConnectedAsync();
         var send = session.SendAsync(new SatelliteCommand.Ping(), ct);
@@ -361,16 +359,11 @@ public sealed class SessionCommandTests : IAsyncDisposable
         var bad = StationFrameCodec.Encode(cmd.Sequence, 1_000, []);
         bad[^1] ^= 0xFF;
         await station.SendRawAsync(ChannelRole.Ack, bad);
-        await LogWait.ForEventAsync(logs, 33);
-        Assert.DoesNotContain(logs.GetSnapshot(), l => l.Id.Id == 11); // the bad-CRC frame never counts as the ACK
-        await station.SendAckAsync(cmd.Sequence);
-        await LogWait.ForEventAsync(logs, 11);
-        await station.SendResponseAsync(TestPackets.Pong(cmd.CorrelationId), responseSequence: 1);
         var r = await Done(send);
-        Assert.Equal(Outcome.Success, r.Outcome);
-        Assert.True(r.AckSeen);
-        Assert.Equal(1, session.GetStats().CorruptFrames);
-        Assert.Equal(SessionState.Ready, session.State);
+        Assert.Equal((Outcome.OutcomeUnknown, UnknownCause.SessionLost), (r.Outcome, r.UnknownCause));
+        Assert.False(r.AckSeen); // the bad frame never counts as the ACK
+        Assert.Equal("ack channel protocol error: BadCrc", r.Detail);
+        Assert.Equal(SessionState.Closed, session.State);
     }
 
     [Fact]

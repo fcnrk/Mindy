@@ -12,9 +12,10 @@ Choices made where the assignment or the interface documents leave room. Require
   attribute, so such an error is counted as "unattributed" and never completes a command.
 - **Only a matching reply counts as success.** An ACK only means the station transmitted the command. Replies are
   matched by correlation id, reply type and metric.
-- **Bad-CRC frames are skipped; other frame errors end the session (GS-005, SAT-005).** With a valid header the whole
-  frame has been read, so the next frame still lines up; a bad magic, version or length leaves no reliable boundary.
-  Malformed satellite packets inside a valid frame are counted and skipped.
+- **Any frame error ends the session, a bad CRC included (GS-005).** The reader trusts the length field to find the
+  next frame; if the CRC fails, that length may be corrupt too, so nothing after it can be trusted. The command waiting
+  for a reply ends "outcome unknown" and the operator reconnects with `connect`. Malformed satellite packets inside a
+  valid frame are only counted and skipped, since the frame around them is intact.
 - **Undefined satellite packet types are counted as "unsolicited" (SAT-005)**, not as errors, and not interpreted.
 - **The command channel is watched** so a dropped connection is noticed while idle, not at the next write (CON-003).
 - **No automatic reconnect, retry or replay (CON-004).** A silent resend would hide an unknown outcome; the operator

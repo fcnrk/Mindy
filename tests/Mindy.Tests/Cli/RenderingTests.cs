@@ -22,7 +22,7 @@ public class RenderingTests
     private static readonly CommandResult TimeoutPing = new(Outcome.OutcomeUnknown, new SatelliteCommand.Ping())
     {
         Sequence = 7, CorrelationId = 9, AckSeen = true, AckLatency = TimeSpan.FromMilliseconds(41),
-        ReplyTime = TimeSpan.FromSeconds(3), UnknownCause = UnknownCause.Timeout, Detail = "no reply within 3 s",
+        UnknownCause = UnknownCause.Timeout, Detail = "no reply within 3 s",
     };
 
     private static IEnumerable<CommandResult> AllVariants()
@@ -102,11 +102,24 @@ public class RenderingTests
     public void Unknown_OtherCauses_NoAck_MetricHint()
     {
         var r = new HumanRenderer(false, new());
-        var metric = TimeoutPing with { Command = new SatelliteCommand.GetMetric(MetricId.Uptime), AckSeen = false };
+        var metric = TimeoutPing with { Command = new SatelliteCommand.GetMetric(MetricId.Uptime), AckSeen = false, Detail = null };
         Assert.StartsWith("? Outcome unknown: write to the command channel failed (no ACK)", r.Render(metric with { UnknownCause = UnknownCause.WriteFailed }));
         Assert.StartsWith("? Outcome unknown: session lost before the reply (no ACK)", r.Render(metric with { UnknownCause = UnknownCause.SessionLost }));
         Assert.StartsWith("? Outcome unknown: cancelled before the reply (no ACK)", r.Render(metric with { UnknownCause = UnknownCause.Cancelled }));
         Assert.Contains("GET_METRIC is read-only; sending it again is safe.", r.Render(metric));
+    }
+
+    [Fact]
+    public void Unknown_ShowsTheKnownCause()
+    {
+        var r = new HumanRenderer(false, new());
+        var ping = TimeoutPing with { AckSeen = false };
+        Assert.StartsWith("? Outcome unknown: write to the command channel failed: write timed out (no ACK)",
+            r.Render(ping with { UnknownCause = UnknownCause.WriteFailed, Detail = "write timed out" }));
+        Assert.StartsWith("? Outcome unknown: session lost before the reply: response channel protocol error: BadMagic (no ACK)",
+            r.Render(ping with { UnknownCause = UnknownCause.SessionLost, Detail = "response channel protocol error: BadMagic" }));
+        // The timeout line already says everything; its detail is not repeated.
+        Assert.StartsWith("? Outcome unknown: no reply within 5 s (no ACK)", r.Render(ping));
     }
 
     [Fact]

@@ -26,8 +26,8 @@ public sealed class HumanRenderer(bool color, StationOptions options)
         _ => Lines(
             Symbol("?", "33") + " Outcome unknown: " + r.UnknownCause switch
             {
-                UnknownCause.WriteFailed => "write to the command channel failed",
-                UnknownCause.SessionLost => "session lost before the reply",
+                UnknownCause.WriteFailed => "write to the command channel failed" + Known(r.Detail),
+                UnknownCause.SessionLost => "session lost before the reply" + Known(r.Detail),
                 UnknownCause.Cancelled => "cancelled before the reply",
                 _ => $"no reply within {options.ResponseTimeout.TotalSeconds.ToString(Inv)} s",
             } + (r.AckSeen ? " (ACK received)" : " (no ACK)"),
@@ -46,7 +46,7 @@ public sealed class HumanRenderer(bool color, StationOptions options)
             $"reply min/avg/max {reply} s · ack timeouts {s.AckTimeouts} · unmatched replies {s.UnmatchedReplies} · " +
             $"missed response frames {s.MissedResponseFrames}",
             $"unmatched acks {s.UnmatchedAcks} · unattributed errors {s.UnattributedErrors} · invalid packets {s.InvalidPackets} · " +
-            $"unsolicited packets {s.UnsolicitedPackets} · corrupt frames {s.CorruptFrames}");
+            $"unsolicited packets {s.UnsolicitedPackets}");
     }
 
     private static string Seconds(TimeSpan? t) => t?.TotalSeconds.ToString("0.00", Inv) ?? "-";
@@ -64,6 +64,9 @@ public sealed class HumanRenderer(bool color, StationOptions options)
 
     private static string Value(MetricReading m) =>
         m.Value.ToString("0.##", Inv) + (m.Info.Unit.Length == 0 ? "" : " " + m.Info.Unit);
+
+    /// <summary>The specific cause the session recorded, when it has one (e.g. "write timed out").</summary>
+    private static string Known(string? detail) => string.IsNullOrWhiteSpace(detail) ? "" : ": " + detail;
 
     private static string Timing(CommandResult r)
     {
